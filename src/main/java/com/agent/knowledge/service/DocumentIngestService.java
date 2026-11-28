@@ -31,28 +31,13 @@ public class DocumentIngestService {
     public int send() throws IOException {
         Resource[] files = resourceLoader.getResources("classpath*:/docs/*.md");
         List<Document> all = new ArrayList<>();
-        int idx = 0;
 
         for (Resource f : files) {
             String text = new String(f.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             String src = f.getFilename();
             String docId = src.replaceAll("\\.md$", "");
-            String vis = visibilityOf(src);
 
-            for (String[] sec : splitByHeading(text)) {
-                for (String piece : splitByLength(sec[1], CHUNK_SIZE, OVERLAP)) {
-                    all.add(Document.builder()
-                            .text(piece)
-                            .metadata("docId", docId)
-                            .metadata("source", src)
-                            .metadata("section", sec[0])
-                            .metadata("visibility", vis)
-                            .metadata("tenantId", "acme")
-                            .metadata("version", "v1")
-                            .metadata("chunkIndex", idx++)
-                            .build());
-                }
-            }
+            all.addAll(chunkAndTag(docId, text));
         }
         vectorStore.add(all);
         return all.size();
@@ -98,5 +83,31 @@ public class DocumentIngestService {
             start = end - overlap;
         }
         return parts;
+    }
+
+    public List<Document> chunkAndTag(String docId, String markdown) {
+        List<Document> docs = new ArrayList<>();
+        if (markdown == null || markdown.isBlank()) {
+            return docs;
+        }
+        String source = docId.endsWith(".md") ? docId : docId + ".md";
+        String vis = visibilityOf(source);
+        int idx = 0;
+
+        for (String[] sec : splitByHeading(markdown)) {
+            for (String piece : splitByLength(sec[1], CHUNK_SIZE, OVERLAP)) {
+                docs.add(Document.builder()
+                        .text(piece)
+                        .metadata("docId", docId)
+                        .metadata("source", source)
+                        .metadata("section", sec[0])
+                        .metadata("visibility", vis)
+                        .metadata("tenantId", "acme")
+                        .metadata("version", "v1")
+                        .metadata("chunkIndex", idx++)
+                        .build());
+            }
+        }
+        return docs;
     }
 }
