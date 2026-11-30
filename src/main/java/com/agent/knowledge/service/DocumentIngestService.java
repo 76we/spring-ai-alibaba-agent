@@ -43,8 +43,13 @@ public class DocumentIngestService {
         return all.size();
     }
 
+    /**
+     * 只允许四种取值：ALL / HR / FINANCE / HR_FINANCE
+     * 必须和 FaqService.filterFor 里 filterExpression 的口径一致，
+     * 否则 SQL 过滤匹配不上，HR/财务的文档会查不出来。
+     */
     private String visibilityOf(String filename) {
-        if (filename.startsWith("salary")) return "HR_FINANCE";
+        if (filename.startsWith("salary")) return "HR_FINANCE";   // HR 和财务都能看
         if (filename.startsWith("procurement")) return "FINANCE";
         return "ALL";
     }
