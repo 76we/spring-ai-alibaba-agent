@@ -34,3 +34,6 @@ build/
 
 ### KEY ###
 .env
+
+### WorkBuddy local notes ###
+.workbuddy/

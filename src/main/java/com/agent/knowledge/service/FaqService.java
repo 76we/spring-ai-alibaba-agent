@@ -43,18 +43,19 @@ public class FaqService {
     /**
      * 按角色生成 pgvector 的 filterExpression。
      * 返回 null 表示不加过滤（ADMIN 可见全部）。
-     * visibility 取值只有四种：ALL / HR / FINANCE / HR_FINANCE，
+     * visibility 取值只有四种：ALL / HR / FINANCE / HR,FINANCE（逗号多值），
      * 与 DocumentIngestService.visibilityOf 写入时的口径必须一致。
+     * 注意：Spring AI 的 filter 语法用双等号 ==，单等号 = 会解析失败。
      */
     private String filterFor(String role) {
         if (role == null) {
-            return "visibility = 'ALL'";
+            return "visibility == 'ALL'";
         }
         return switch (role) {
-            case "HR" -> "visibility = 'ALL' || visibility = 'HR' || visibility = 'HR_FINANCE'";
-            case "FINANCE" -> "visibility = 'ALL' || visibility = 'FINANCE' || visibility = 'HR_FINANCE'";
+            case "HR" -> "visibility == 'ALL' || visibility == 'HR' || visibility == 'HR,FINANCE'";
+            case "FINANCE" -> "visibility == 'ALL' || visibility == 'FINANCE' || visibility == 'HR,FINANCE'";
             case "ADMIN" -> null; // admin 不过滤
-            default -> "visibility = 'ALL'";
+            default -> "visibility == 'ALL'";
         };
     }
 
@@ -82,7 +83,7 @@ public class FaqService {
 
     /**
      * 单条文档的权限复核。visibility 缺失一律拒绝（fail-close，不能默认公开）。
-     * 同时兼容 "HR" 这种单值和 "HR,FINANCE" 这种逗号多值写法。
+     * visibility 支持 "HR" 单值和 "HR,FINANCE" 逗号多值两种写法。
      */
     private boolean isAllowed(Document doc, UserContext user) {
         Object v = doc.getMetadata().get("visibility");
@@ -96,9 +97,12 @@ public class FaqService {
         if ("ALL".equals(s)) {
             return true;
         }
-        String role = user.role();
+        String role = user == null ? null : user.role();
         if (role == null) {
             return false;
+        }
+        if ("ADMIN".equals(role)) {
+            return true; // 管理员全放行，与 filterFor 里 ADMIN 不过滤保持一致
         }
         for (String r : s.split(",")) {
             if (r.trim().equals(role)) {
