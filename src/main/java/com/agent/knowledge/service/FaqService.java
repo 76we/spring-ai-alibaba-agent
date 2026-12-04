@@ -2,12 +2,18 @@ package com.agent.knowledge.service;
 
 import com.agent.knowledge.domain.Answer;
 import com.agent.knowledge.security.UserContext;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.util.DigestUtils;
 
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -30,12 +36,97 @@ public class FaqService {
     private static final int CONTEXT_TOP_K = 5;
     private static final double SIMILARITY_THRESHOLD = 0.65;
 
+    /** M8.1 缓存：制度问答变化慢，10 分钟足够，改制度后能较快生效 */
+    private static final Duration CACHE_TTL = Duration.ofMinutes(10);
+    private static final String CACHE_PREFIX = "faq:";
+
     private final VectorStore vectorStore;
     private final ChatClient chatClient;
+    private final StringRedisTemplate redis;
+    private final ObjectMapper objectMapper;
 
-    public FaqService(VectorStore vectorStore, ChatClient chatClient) {
+    public FaqService(VectorStore vectorStore, ChatClient chatClient,
+                      StringRedisTemplate redis, ObjectMapper objectMapper) {
         this.vectorStore = vectorStore;
         this.chatClient = chatClient;
+        this.redis = redis;
+        this.objectMapper = objectMapper;
+    }
+
+    /**
+     * M8.1 缓存 key：租户 + 角色 + 问题摘要，三段缺一不可。
+     * key 少了 role，HR 的答案会被普通员工从缓存里直接读到——缓存绕过了检索层，
+     * 是最容易漏的越权通道。摘要用 MD5（hashCode 只有 32 位，碰撞即串答案）。
+     */
+    static String cacheKey(String question, UserContext user) {
+        String digest = DigestUtils.md5DigestAsHex(question.getBytes(StandardCharsets.UTF_8));
+        String tenant = user == null || user.tenantId() == null ? "" : user.tenantId();
+        String role = user == null || user.role() == null ? "" : user.role();
+        return CACHE_PREFIX + tenant + ":" + role + ":" + digest;
+    }
+
+    /**
+     * 完整问答链路：缓存 → 检索 → 二次校验 → 空召回拒答 → 拼 context → 调模型 → 统计耗时。
+     */
+    public Answer ask(String question, UserContext user) {
+        String key = cacheKey(question, user);
+
+        // 缓存命中：重建 Answer，formCache=true、elapsedMs=0，前端显示"秒回"
+        try {
+            String cached = redis.opsForValue().get(key);
+            if (cached != null) {
+                try {
+                    Answer a = objectMapper.readValue(cached, Answer.class);
+                    return new Answer(a.text(), a.source(), true, 0);
+                } catch (JsonProcessingException ignored) {
+                    // 缓存里是旧格式/坏数据，当未命中，不要让它影响本次请求
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Redis 挂了不能让问答跟着挂，直接走下面的实时查询
+        }
+
+        Answer fresh = doAsk(question, user);
+
+        // 写缓存失败不能影响已经算好的答案
+        try {
+            redis.opsForValue().set(key, objectMapper.writeValueAsString(fresh), CACHE_TTL);
+        } catch (JsonProcessingException | RuntimeException ignored) {
+            // 同上：缓存是加速手段，不是主链路
+        }
+        return fresh;
+    }
+
+    /** 真正的检索 + 生成逻辑，与缓存解耦 */
+    private Answer doAsk(String question, UserContext user) {
+        long t0 = System.currentTimeMillis();
+
+        List<Document> docs = retrieve(question, user);
+
+        // 5.5 空召回直接返回，不给大模型编造的机会，也省一次调用
+        if (docs.isEmpty()) {
+            return new Answer(NO_ANSWER, List.of(), false, System.currentTimeMillis() - t0);
+        }
+
+        String context = buildContext(docs);
+        String text = generate(question, context);
+
+        return new Answer(text, sourcesOf(docs), false, System.currentTimeMillis() - t0);
+    }
+
+    /**
+     * 外部已经自己准备好 context 时，直接生成回答。
+     */
+    public String ask(String question, String context) {
+        return generate(question, context);
+    }
+
+    private String generate(String question, String context) {
+        return chatClient.prompt()
+                .system(SYSTEM)
+                .user("【知识库内容】\n" + context + "\n\n【问题】\n" + question)
+                .call()
+                .content();
     }
 
     // ===================== 5.3 检索前的库内权限过滤 =====================
@@ -110,42 +201,6 @@ public class FaqService {
             }
         }
         return false;
-    }
-
-    // ===================== 5.5 搜不到就拒答 + 组装 Answer =====================
-
-    /**
-     * 完整问答链路：检索 -> 二次校验 -> 空召回拒答 -> 拼 context -> 调模型 -> 统计耗时。
-     */
-    public Answer ask(String question, UserContext user) {
-        long t0 = System.currentTimeMillis();
-
-        List<Document> docs = retrieve(question, user);
-
-        // 5.5 空召回直接返回，不给大模型编造的机会，也省一次调用
-        if (docs.isEmpty()) {
-            return new Answer(NO_ANSWER, List.of(), false, System.currentTimeMillis() - t0);
-        }
-
-        String context = buildContext(docs);
-        String text = generate(question, context);
-
-        return new Answer(text, sourcesOf(docs), false, System.currentTimeMillis() - t0);
-    }
-
-    /**
-     * 外部已经自己准备好 context 时，直接生成回答。
-     */
-    public String ask(String question, String context) {
-        return generate(question, context);
-    }
-
-    private String generate(String question, String context) {
-        return chatClient.prompt()
-                .system(SYSTEM)
-                .user("【知识库内容】\n" + context + "\n\n【问题】\n" + question)
-                .call()
-                .content();
     }
 
     /**
