@@ -16,3 +16,20 @@ spring:
         dimensions: 1024
         index-type: HNSW
         distance-type: COSINE_DISTANCE
+
+# M8.2 模型调用的重试与熔断
+resilience4j:
+  retry:
+    instances:
+      modelCall:
+        max-attempts: 2          # 首次 + 重试 1 次，超时疯狂重试会放大雪崩
+        wait-duration: 500ms
+        retry-exceptions:        # 只重试超时/网络异常，400/401 重试毫无意义
+          - java.util.concurrent.TimeoutException
+          - org.springframework.web.client.ResourceAccessException
+  circuitbreaker:
+    instances:
+      modelCall:
+        sliding-window-size: 10
+        failure-rate-threshold: 50   # 10 次里过半失败就开熔断
+        wait-duration-in-open-state: 30s

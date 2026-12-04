@@ -4,7 +4,6 @@ import com.agent.knowledge.domain.Answer;
 import com.agent.knowledge.security.UserContext;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
@@ -41,14 +40,14 @@ public class FaqService {
     private static final String CACHE_PREFIX = "faq:";
 
     private final VectorStore vectorStore;
-    private final ChatClient chatClient;
+    private final ModelGateway modelGateway;
     private final StringRedisTemplate redis;
     private final ObjectMapper objectMapper;
 
-    public FaqService(VectorStore vectorStore, ChatClient chatClient,
+    public FaqService(VectorStore vectorStore, ModelGateway modelGateway,
                       StringRedisTemplate redis, ObjectMapper objectMapper) {
         this.vectorStore = vectorStore;
-        this.chatClient = chatClient;
+        this.modelGateway = modelGateway;
         this.redis = redis;
         this.objectMapper = objectMapper;
     }
@@ -88,6 +87,12 @@ public class FaqService {
 
         Answer fresh = doAsk(question, user);
 
+        // 降级答案不写缓存：模型只是暂时挂了，下次请求应该重新尝试，
+        // 否则 10 分钟内所有请求都被钉死在"系统繁忙"上。
+        if (ModelGateway.FALLBACK_TEXT.equals(fresh.text())) {
+            return fresh;
+        }
+
         // 写缓存失败不能影响已经算好的答案
         try {
             redis.opsForValue().set(key, objectMapper.writeValueAsString(fresh), CACHE_TTL);
@@ -111,6 +116,12 @@ public class FaqService {
         String context = buildContext(docs);
         String text = generate(question, context);
 
+        // 降级话术不能挂来源，否则会出现"系统繁忙"却列一堆引用的荒诞结果；
+        // 降级答案也不该写进缓存，下次请求应重新尝试模型。
+        if (ModelGateway.FALLBACK_TEXT.equals(text)) {
+            return new Answer(text, List.of(), false, 0);
+        }
+
         return new Answer(text, sourcesOf(docs), false, System.currentTimeMillis() - t0);
     }
 
@@ -122,11 +133,8 @@ public class FaqService {
     }
 
     private String generate(String question, String context) {
-        return chatClient.prompt()
-                .system(SYSTEM)
-                .user("【知识库内容】\n" + context + "\n\n【问题】\n" + question)
-                .call()
-                .content();
+        return modelGateway.generate(SYSTEM,
+                "【知识库内容】\n" + context + "\n\n【问题】\n" + question);
     }
 
     // ===================== 5.3 检索前的库内权限过滤 =====================
