@@ -7,7 +7,30 @@ services:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: kb
     ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d kb"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   redis:
     image: redis:7-alpine
     restart: unless-stopped
     ports: ["6379:6379"]
+
+  app:
+    build: .
+    # 宿主机 8080 常被本地 IDEA 开发服务占用；容器内部仍监听 8080
+    ports: ["8081:8080"]
+    # 应用实际读 System.getenv("DeepseekAPIKey")，而 .env 里键名是 AI_DASH_SCOPE_API_KEY，
+    # 这里做一次映射，避免照抄大纲导致容器内 key 为空。
+    env_file: [.env]
+    environment:
+      DeepseekAPIKey: ${AI_DASH_SCOPE_API_KEY}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/kb
+      SPRING_DATA_REDIS_HOST: redis
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
