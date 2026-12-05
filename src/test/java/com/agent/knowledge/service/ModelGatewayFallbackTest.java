@@ -1,5 +1,7 @@
 package com.agent.knowledge.service;
 
+import com.agent.knowledge.monitor.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.TimeoutException;
@@ -13,9 +15,10 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class ModelGatewayFallbackTest {
 
+    private final ModelGateway gateway = new ModelGateway(null, new Metrics(new SimpleMeterRegistry()));
+
     @Test
     void fallbackReturnsFriendlyText() {
-        ModelGateway gateway = new ModelGateway(null);
         String result = gateway.fallback("sys", "user", new TimeoutException("timeout"));
         assertEquals(ModelGateway.FALLBACK_TEXT, result);
         assertTrue(result.contains("稍后重试"));
@@ -23,7 +26,6 @@ class ModelGatewayFallbackTest {
 
     @Test
     void fallbackAcceptsAnyThrowable() {
-        ModelGateway gateway = new ModelGateway(null);
         // fallback 末位参数是 Throwable，必须能接住任意异常类型
         String result = gateway.fallback("sys", "user", new RuntimeException("boom"));
         assertEquals(ModelGateway.FALLBACK_TEXT, result);

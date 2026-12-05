@@ -17,6 +17,19 @@ spring:
         index-type: HNSW
         distance-type: COSINE_DISTANCE
 
+# M8.3 暴露 actuator 端点，/actuator/prometheus 供 Prometheus 抓取
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      show-details: always
+  metrics:
+    tags:
+      application: company-knowledge-agent
+
 # M8.2 模型调用的重试与熔断
 resilience4j:
   retry:

@@ -1,6 +1,7 @@
 package com.agent.knowledge.service;
 
 import com.agent.knowledge.domain.Answer;
+import com.agent.knowledge.monitor.Metrics;
 import com.agent.knowledge.security.UserContext;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -43,13 +44,15 @@ public class FaqService {
     private final ModelGateway modelGateway;
     private final StringRedisTemplate redis;
     private final ObjectMapper objectMapper;
+    private final Metrics metrics;
 
     public FaqService(VectorStore vectorStore, ModelGateway modelGateway,
-                      StringRedisTemplate redis, ObjectMapper objectMapper) {
+                      StringRedisTemplate redis, ObjectMapper objectMapper, Metrics metrics) {
         this.vectorStore = vectorStore;
         this.modelGateway = modelGateway;
         this.redis = redis;
         this.objectMapper = objectMapper;
+        this.metrics = metrics;
     }
 
     /**
@@ -68,6 +71,8 @@ public class FaqService {
      * 完整问答链路：缓存 → 检索 → 二次校验 → 空召回拒答 → 拼 context → 调模型 → 统计耗时。
      */
     public Answer ask(String question, UserContext user) {
+        // 每个问题记一次，含缓存命中的请求，用于算缓存命中率 = cache.hits / questions
+        metrics.onQuestion();
         String key = cacheKey(question, user);
 
         // 缓存命中：重建 Answer，formCache=true、elapsedMs=0，前端显示"秒回"
@@ -76,6 +81,8 @@ public class FaqService {
             if (cached != null) {
                 try {
                     Answer a = objectMapper.readValue(cached, Answer.class);
+                    // 只有真正反序列化成功的命中才算 hit，坏数据不算
+                    metrics.onCacheHit();
                     return new Answer(a.text(), a.source(), true, 0);
                 } catch (JsonProcessingException ignored) {
                     // 缓存里是旧格式/坏数据，当未命中，不要让它影响本次请求
