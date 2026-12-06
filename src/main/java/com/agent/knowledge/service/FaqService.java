@@ -149,26 +149,7 @@ public class FaqService {
                 "【知识库内容】\n" + context + "\n\n【问题】\n" + question);
     }
 
-    // ===================== 5.3 检索前的库内权限过滤 =====================
-
-    /**
-     * 按角色生成 pgvector 的 filterExpression。
-     * 返回 null 表示不加过滤（ADMIN 可见全部）。
-     * visibility 取值只有四种：ALL / HR / FINANCE / HR,FINANCE（逗号多值），
-     * 与 DocumentIngestService.visibilityOf 写入时的口径必须一致。
-     * 注意：Spring AI 的 filter 语法用双等号 ==，单等号 = 会解析失败。
-     */
-    private String filterFor(String role) {
-        if (role == null) {
-            return "visibility == 'ALL'";
-        }
-        return switch (role) {
-            case "HR" -> "visibility == 'ALL' || visibility == 'HR' || visibility == 'HR,FINANCE'";
-            case "FINANCE" -> "visibility == 'ALL' || visibility == 'FINANCE' || visibility == 'HR,FINANCE'";
-            case "ADMIN" -> null; // admin 不过滤
-            default -> "visibility == 'ALL'";
-        };
-    }
+    // 检索前的库内权限过滤由 HybridRetriever.filterFor() 负责，主干只做兜底复核。
 
     /**
      * 主干检索（M6）：向量召回 + 关键词召回 → RRF 融合 → 字符二元组重排。
@@ -208,7 +189,7 @@ public class FaqService {
             return false;
         }
         if ("ADMIN".equals(role)) {
-            return true; // 管理员全放行，与 filterFor 里 ADMIN 不过滤保持一致
+            return true; // 管理员全放行，与 HybridRetriever.filterFor 里 ADMIN 不过滤保持一致
         }
         for (String r : s.split(",")) {
             if (r.trim().equals(role)) {

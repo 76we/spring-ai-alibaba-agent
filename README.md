@@ -57,8 +57,8 @@ curl http://localhost:8081/actuator/health
 
 三层隔离，对应大纲 M5：
 1. **入库打标** — `DocumentIngestService` 按文件名写 `visibility`（`ALL` / `HR` / `FINANCE` / `HR,FINANCE`）。
-2. **检索前置过滤** — `FaqService.filterFor()` 生成 pgvector 的 `filterExpression`，把权限下推进 SQL，不让越权文档占用 Top-K 名额。
-3. **召回复核** — `isAllowed()` 在 Java 层再判一次，`visibility` 缺失一律拒绝（fail-close）。
+2. **检索前置过滤** — `HybridRetriever.filterFor()` 生成 pgvector 的 `filterExpression`，向量与关键词两路召回时都把权限下推进 SQL，不让越权文档占用 Top-K 名额。
+3. **召回复核** — `isAllowed()` 在 Java 层再判一次（两路召回各一次 + `FaqService.retrieve()` 重排后兜底一次），`visibility` 缺失一律拒绝（fail-close）。
 
 缓存 key 为 `faq:{tenantId}:{role}:{MD5(question)}`，把角色和租户编进 key，避免缓存绕过检索层造成越权。
 
