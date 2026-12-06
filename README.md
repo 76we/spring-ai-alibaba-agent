@@ -10,8 +10,8 @@
 flowchart LR
   A[制度问答请求] --> B[FaqService 缓存查询]
   B -->|未命中| D[向量召回 + 关键词召回]
-  D --> E[RRF 融合 + 轻量重排]
-  E --> F[库内权限过滤 + 召回复核]
+  D --> E[RRF 融合 + 字符二元组重排]
+  E --> F[库内权限过滤 + 召回复核 + 主干兜底复核]
   F --> G[拼上下文 + Prompt]
   G --> H[ModelGateway 重试/熔断]
   H --> I[通义千问生成]
@@ -21,13 +21,15 @@ flowchart LR
   H -.每次调用.-> L[Metrics 埋点]
 ```
 
+主干检索链路由 `FaqService.retrieve()` 驱动：先 `HybridRetriever.hybrid()` 做双路召回 + RRF 融合，再 `RerankService.rerank()` 轻量重排，最后在 Java 层再做一次权限兜底复核（defense in depth）。
+
 另有独立的 Agent 工具链（M7）：`POST /api/agent/stream` 通过 ReactAgent 路由工单查询、年假余额、制度检索三个工具，SSE 流式输出。
 
 ## 启动
 
 ```bash
 # 1. 填 API key（.env 里写 AI_DASH_SCOPE_API_KEY=sk-xxx）
-#    应用实际读取 DeepseekAPIKey，由 docker-compose 做映射
+#    应用（chat + embedding）统一读取该变量；本地跑测试需 export AI_DASH_SCOPE_API_KEY 或写进 .env
 
 # 2. 起数据库（Docker Desktop 需先运行）
 docker compose up -d postgres redis
@@ -70,13 +72,13 @@ mvn -q -Dtest=EvalTest -Drun.eval=true test
 
 默认不随 `mvn test` 执行，避免常规测试触发 84 次真实模型调用。
 
-**实测结果**（2026-12-06，真实运行）：
+**实测结果**（2026-12-06，RRF 接入主干后真实运行）：
 
 | 指标 | 冷缓存轮 | 热缓存轮 |
 |---|---|---|
 | 准确率 | 41/42 (97.6%) | 41/42 (97.6%) |
 | 越权泄露 | 0 | 0 |
-| 平均端到端响应 | 1308 ms | 1 ms |
+| 平均端到端响应 | 1359 ms | 1 ms |
 | 缓存命中率 | 0% | 100% |
 
 口径说明：
@@ -93,7 +95,7 @@ mvn -q -Dtest=EvalTest -Drun.eval=true test
 基于 Spring AI Alibaba 构建企业制度问答助手（Java 17 / Spring Boot 3.5）：
 - 结构化切分（标题 + 定长 400 / 重叠 80）入库 pgvector，实现向量 + 关键词双路召回、RRF 融合与字符二元组轻量重排
 - 设计三层权限隔离（入库打标 / 检索前置过滤 / 召回复核），42 条测试集越权泄露 0 次，准确率 97.6%
-- 引入 Redis 缓存（key 含角色与租户）、重试 + 熔断降级，缓存命中时端到端平均响应由 1308 ms 降至 1 ms
+- 引入 Redis 缓存（key 含角色与租户）、重试 + 熔断降级，缓存命中时端到端平均响应由 1359 ms 降至 1 ms
 - 通过 Micrometer 埋点提问数、缓存命中率、模型延迟直方图与 Token 消耗，Prometheus 可抓取
 
 口径可解释：准确率 42 条标注集、泄露按禁项计数、响应为端到端均值、缓存命中率由热缓存轮统计。
