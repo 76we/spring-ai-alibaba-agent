@@ -4,10 +4,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
 /**
- * Spring Boot 上下文加载测试。
- * 作用：验证 Spring 容器能正常启动、所有 Bean 能被装配，不真正发起外部 AI / 数据库调用。
- * 注意：若本机未启动 PostgreSQL / 未配置 DeepseekAPIKey，上下文加载可能失败，
- *       此时可先看下方的 PlainUnitTest 纯单元测试。
+ * Spring Boot 上下文加载测试：验证所有 Bean 能被正确装配。
+ * 前置：PostgreSQL / Redis 已启动，且已配置 AI_DASH_SCOPE_API_KEY；
+ *       否则容器初始化阶段会失败。纯逻辑验证请跑各 *Test 单元测试。
  */
 @SpringBootTest
 class SpringAiCompanyKnowledgeAgentApplicationTests {
