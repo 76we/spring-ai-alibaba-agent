@@ -12,7 +12,7 @@ public class DashScopeConfig {
     @Bean
     public ChatModel chatModel(){
         DashScopeApi api = DashScopeApi.builder()
-                .apiKey(System.getenv("DeepseekAPIKey"))
+                .apiKey(System.getenv("AI_DASH_SCOPE_API_KEY"))
                 .build();
         return DashScopeChatModel.builder()
                 .dashScopeApi(api)

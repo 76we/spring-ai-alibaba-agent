@@ -22,11 +22,9 @@ services:
     build: .
     # 宿主机 8080 常被本地 IDEA 开发服务占用；容器内部仍监听 8080
     ports: ["8081:8080"]
-    # 应用实际读 System.getenv("DeepseekAPIKey")，而 .env 里键名是 AI_DASH_SCOPE_API_KEY，
-    # 这里做一次映射，避免照抄大纲导致容器内 key 为空。
+    # 应用 chat 与 embedding 统一读 AI_DASH_SCOPE_API_KEY，由 env_file 从 .env 注入
     env_file: [.env]
     environment:
-      DeepseekAPIKey: ${AI_DASH_SCOPE_API_KEY}
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/kb
       SPRING_DATA_REDIS_HOST: redis
     depends_on:

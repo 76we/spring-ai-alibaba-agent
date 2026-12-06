@@ -5,7 +5,7 @@ spring:
     password: postgres
   ai:
     dashscope:
-      api-key: ${DeepseekAPIKey}
+      api-key: ${AI_DASH_SCOPE_API_KEY}
       embedding:
         options:
           model: text-embedding-v3

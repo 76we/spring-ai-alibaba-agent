@@ -41,14 +41,19 @@ public class FaqService {
     private static final String CACHE_PREFIX = "faq:";
 
     private final VectorStore vectorStore;
+    private final HybridRetriever hybridRetriever;
+    private final RerankService rerankService;
     private final ModelGateway modelGateway;
     private final StringRedisTemplate redis;
     private final ObjectMapper objectMapper;
     private final Metrics metrics;
 
-    public FaqService(VectorStore vectorStore, ModelGateway modelGateway,
+    public FaqService(VectorStore vectorStore, HybridRetriever hybridRetriever,
+                      RerankService rerankService, ModelGateway modelGateway,
                       StringRedisTemplate redis, ObjectMapper objectMapper, Metrics metrics) {
         this.vectorStore = vectorStore;
+        this.hybridRetriever = hybridRetriever;
+        this.rerankService = rerankService;
         this.modelGateway = modelGateway;
         this.redis = redis;
         this.objectMapper = objectMapper;
@@ -166,23 +171,18 @@ public class FaqService {
     }
 
     /**
-     * 向量召回：库内 filter 预过滤（5.3）+ Java 层二次复核（5.4）两层一起用。
+     * 主干检索（M6）：向量召回 + 关键词召回 → RRF 融合 → 字符二元组重排。
+     *
+     * 权限是三层：hybrid() 内两路各自做库内 filter + 召回复核；
+     * 这里在重排后再兜一次 isAllowed()，保证任何一环配置失效都不会泄露敏感文档。
      */
     public List<Document> retrieve(String question, UserContext user) {
-        SearchRequest.Builder b = SearchRequest.builder()
-                .query(question)
-                .topK(TOP_K)
-                .similarityThreshold(SIMILARITY_THRESHOLD);
-        String f = filterFor(user.role());
-        if (f != null) {
-            b.filterExpression(f);
-        }
-        List<Document> docs = vectorStore.similaritySearch(b.build());
-
-        // 5.4 兜底：万一向量层过滤漏了、配置写错，这里再拦一遍
-        return docs.stream()
-                .filter(d -> isAllowed(d, user))
-                .toList();
+        // RRF 融合两路召回，取 TOP_K 条候选
+        List<Document> fused = hybridRetriever.hybrid(question, user, TOP_K);
+        // 轻量重排后仍取 TOP_K 条进入上下文
+        List<Document> reranked = rerankService.rerank(question, fused, TOP_K);
+        // 最后一层权限兜底（fail-close）
+        return reranked.stream().filter(d -> isAllowed(d, user)).toList();
     }
 
     // ===================== 5.4 召回后的二次权限校验 =====================
